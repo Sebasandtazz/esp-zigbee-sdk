@@ -24,12 +24,53 @@
 #endif
 
 static const char *TAG = "ESP_ZB_ON_OFF_LIGHT";
+
+
+
+static void init_error_pwm(void)
+{
+    ledc_timer_config_t timer_config = {
+        .duty_resolution = ERROR_PWM_RESOLUTION,
+        .freq_hz = ERROR_PWM_FREQ_HZ,
+        .speed_mode = LEDC_LOW_SPEED_MODE,
+        .timer_num = ERROR_PWM_TIMER
+    };
+    ledc_timer_config(&timer_config);
+
+    ledc_channel_config_t channel_config = {
+        .channel = ERROR_PWM_CHANNEL,
+        .duty = 0,
+        .gpio_num = ERROR_PWM_GPIO,
+        .speed_mode = LEDC_LOW_SPEED_MODE,
+        .timer_sel = ERROR_PWM_TIMER
+    };
+    ledc_channel_config(&channel_config);
+}
+
+void light_set_error_state(bool error_active)
+{
+    network_status.error_state = error_active;
+    ledc_set_duty(LEDC_LOW_SPEED_MODE, ERROR_PWM_CHANNEL, 
+                  error_active ? ERROR_PWM_DUTY : 0);
+    ledc_update_duty(LEDC_LOW_SPEED_MODE, ERROR_PWM_CHANNEL);
+}
+
+static bool process_network_heartbeat(uint32_t received_time)
+{
+    network_status.last_heartbeat_time = received_time;
+    network_status.missed_heartbeats = 0;
+    network_status.connected = true;
+    light_set_error_state(false);
+    return true;
+}
+
 /********************* Define functions **************************/
 static esp_err_t deferred_driver_init(void)
 {
     static bool is_inited = false;
     if (!is_inited) {
         light_driver_init(LIGHT_DEFAULT_OFF);
+        init_error_pwm();
         is_inited = true;
     }
     return is_inited ? ESP_OK : ESP_FAIL;
@@ -61,6 +102,8 @@ void esp_zb_app_signal_handler(esp_zb_app_signal_t *signal_struct)
             } else {
                 ESP_LOGI(TAG, "Device rebooted");
             }
+            network_status.connected = false;
+            light_set_error_state(true);
         } else {
             ESP_LOGW(TAG, "%s failed with status: %s, retrying", esp_zb_zdo_signal_to_string(sig_type),
                      esp_err_to_name(err_status));
@@ -76,14 +119,40 @@ void esp_zb_app_signal_handler(esp_zb_app_signal_t *signal_struct)
                      extended_pan_id[7], extended_pan_id[6], extended_pan_id[5], extended_pan_id[4],
                      extended_pan_id[3], extended_pan_id[2], extended_pan_id[1], extended_pan_id[0],
                      esp_zb_get_pan_id(), esp_zb_get_current_channel(), esp_zb_get_short_address());
+            network_status.connected = true;
+            light_set_error_state(false);
         } else {
             ESP_LOGI(TAG, "Network steering was not successful (status: %s)", esp_err_to_name(err_status));
             esp_zb_scheduler_alarm((esp_zb_callback_t)bdb_start_top_level_commissioning_cb, ESP_ZB_BDB_MODE_NETWORK_STEERING, 1000);
+            network_status.connected = false;
+            light_set_error_state(true);
+        }
+        break;
+    case ESP_ZB_NWK_SIGNAL_PERMIT_JOIN_STATUS:
+        if (err_status == ESP_OK) {
+            process_network_heartbeat(esp_log_timestamp());
         }
         break;
     default:
-        ESP_LOGI(TAG, "ZDO signal: %s (0x%x), status: %s", esp_zb_zdo_signal_to_string(sig_type), sig_type,
-                 esp_err_to_name(err_status));
+        if (err_status == ESP_OK) {
+            // Consider certain signals as heartbeat responses
+            if (sig_type == ESP_ZB_ZDO_SIGNAL_LEAVE || 
+                sig_type == ESP_ZB_NWK_SIGNAL_PANID_CONFLICT) {
+                network_status.connected = false;
+                light_set_error_state(true);
+            } else {
+                process_network_heartbeat(esp_log_timestamp());
+            }
+        } else {
+            ESP_LOGW(TAG, "Signal error: %s (0x%x), status: %s", 
+                    esp_zb_zdo_signal_to_string(sig_type), sig_type,
+                    esp_err_to_name(err_status));
+            network_status.missed_heartbeats++;
+            if (network_status.missed_heartbeats >= MAX_MISSED_HEARTBEATS) {
+                network_status.connected = false;
+                light_set_error_state(true);
+            }
+        }
         break;
     }
 }

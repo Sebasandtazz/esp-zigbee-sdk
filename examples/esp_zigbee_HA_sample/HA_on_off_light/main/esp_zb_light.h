@@ -21,7 +21,26 @@
 #define ED_AGING_TIMEOUT                ESP_ZB_ED_AGING_TIMEOUT_64MIN
 #define ED_KEEP_ALIVE                   3000    /* 3000 millisecond */
 #define HA_ESP_LIGHT_ENDPOINT           10    /* esp light bulb device endpoint, used to process light controlling commands */
-#define ESP_ZB_PRIMARY_CHANNEL_MASK     ESP_ZB_TRANSCEIVER_ALL_CHANNELS_MASK  /* Zigbee primary channel mask use in the example */
+#ifndef ESP_ZB_LIGHT_H
+#define ESP_ZB_LIGHT_H
+
+#include "esp_zigbee_core.h"
+#include "driver/ledc.h"
+#include "driver/gpio.h"
+
+/* Default ESP Zigbee light configuration */
+#define ESP_ZB_PRIMARY_CHANNEL_MASK       (1l << 15)  /* Zigbee primary channel mask use channel 15 */
+
+/* Network monitoring */
+#define MAX_MISSED_HEARTBEATS      3
+
+/* PWM configuration */
+#define ERROR_PWM_GPIO             GPIO_NUM_4
+#define ERROR_PWM_FREQ_HZ         4000
+#define ERROR_PWM_RESOLUTION      LEDC_TIMER_8_BIT
+#define ERROR_PWM_TIMER           LEDC_TIMER_0
+#define ERROR_PWM_CHANNEL         LEDC_CHANNEL_0
+#define ERROR_PWM_DUTY           127  // 50% duty cycle for 8-bit resolution
 
 /* Basic manufacturer information */
 #define ESP_MANUFACTURER_NAME "\x09""ESPRESSIF"      /* Customized manufacturer name */
